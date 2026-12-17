@@ -19,12 +19,12 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-deep-link = "2.4.10"
-tauri-plugin-http = "2"
+tauri-plugin-http = { version = "2", default-features = false, features = ["native-tls", "charset", "cookies", "gzip", "deflate", "json", "multipart", "stream", "socks"] }
 tauri-plugin-store = "2"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 semver = "1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "cookies", "gzip", "multipart", "rustls-tls", "stream", "socks"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "cookies", "gzip", "multipart", "native-tls", "stream", "socks"] }
 tokio = { version = "1.36", features = ["full"] }
 futures-util = "0.3"
 bcrypt = "0.15"
@@ -91,3 +91,8 @@ custom-protocol = ["tauri/custom-protocol"]
 strip = true
 lto = true
 codegen-units = 1
+
+# 便携版补丁：Store 默认写到 %APPDATA%\<identifier>，本地改为跟随 COOLAPK_PORTABLE_DATA_DIR。
+# 仅改了 resolve_store_path 一个函数，见 vendor/tauri-plugin-store/src/store.rs。
+[patch.crates-io]
+tauri-plugin-store = { path = "vendor/tauri-plugin-store" }

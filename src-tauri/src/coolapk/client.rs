@@ -1030,7 +1030,8 @@ pub(crate) fn http_client_builder() -> reqwest::ClientBuilder {
 }
 
 pub(crate) fn base_http_client_builder() -> reqwest::ClientBuilder {
-    let builder = Client::builder();
+    // 酷安 API 边缘节点对 HTTP/2 请求会直接返回 403 空响应，强制 HTTP/1.1 才能正常访问 /v6/ 接口。
+    let builder = Client::builder().http1_only();
     #[cfg(target_vendor = "apple")]
     let builder = match apple_platform_tls_config() {
         Some(config) => builder.use_preconfigured_tls(config),

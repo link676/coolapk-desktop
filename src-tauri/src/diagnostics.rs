@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Once, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::Manager;
 
 const LOG_PREFIX: &str = "coolapk-diagnostics";
 const MAX_FILES: usize = 5;
@@ -211,7 +210,7 @@ pub struct DiagnosticSnapshot {
 }
 
 fn log_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    app.path().app_log_dir().map_err(|error| error.to_string())
+    crate::portable::log_dir_for(app)
 }
 
 fn is_diagnostic_file(path: &Path) -> bool {

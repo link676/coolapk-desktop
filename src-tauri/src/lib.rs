@@ -1,5 +1,6 @@
 pub mod coolapk;
 pub mod diagnostics;
+pub mod portable;
 mod performance_diagnostics;
 pub mod download_manager;
 mod windows_tile;
@@ -212,6 +213,9 @@ struct ScreenRect {
 }
 
 static WINDOW_STATE: Mutex<Option<WindowState>> = Mutex::new(None);
+// 便携模式下主窗口从配置中取出，改在 setup 里显式指定 WebView2 数据目录后创建。
+#[cfg(desktop)]
+static PORTABLE_MAIN_WINDOW: Mutex<Option<tauri::utils::config::WindowConfig>> = Mutex::new(None);
 // 最大化状态独立保存，WINDOW_STATE 始终保留可还原的普通窗口几何信息。
 static WINDOW_MAXIMIZED: AtomicBool = AtomicBool::new(false);
 static STARTUP_STATE_LOCK: Mutex<()> = Mutex::new(());
@@ -222,7 +226,7 @@ const MIN_WINDOW_W: u32 = 800;
 const MIN_WINDOW_H: u32 = 600;
 
 fn startup_state_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
-    let dir = app.path().app_data_dir().ok()?;
+    let dir = portable::data_dir_for(app).ok()?;
     Some(dir.join(STARTUP_STATE_FILE))
 }
 
@@ -732,10 +736,7 @@ fn get_platform_info() -> serde_json::Value {
 
 #[cfg(windows)]
 fn windows_notification_icon_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
-    let directory = app
-        .path()
-        .app_cache_dir()
-        .map_err(|error| error.to_string())?;
+    let directory = portable::cache_dir_for(app)?;
     std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
     let path = directory.join("coolapk-notification-icon.png");
     let icon = include_bytes!("../icons/icon.png");
@@ -906,6 +907,8 @@ fn is_main_window_navigation_allowed(url: &tauri::Url) -> bool {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // 最早一步：便携模式下建目录并导出环境变量，后续插件/WebView 都据此定位。
+    portable::prepare();
     let context = tauri::generate_context!();
     #[cfg(desktop)]
     let context = {
@@ -913,6 +916,17 @@ pub fn run() {
         // 桌面主窗口先隐藏，恢复记忆尺寸和位置后再显示，避免默认尺寸闪现。
         if let Some(window) = context.config_mut().app.windows.iter_mut().find(|window| window.label == "main") {
             window.visible = false;
+        }
+        // Tauri 会把 WebView2 数据目录固定到 %LOCALAPPDATA%\<identifier>，便携模式下
+        // 无法通过环境变量改写。这里把主窗口配置取出，改在 setup 中显式传入数据目录。
+        if portable::enabled() {
+            if let Some(index) = context.config().app.windows.iter().position(|window| window.label == "main") {
+                let window_config = context.config().app.windows[index].clone();
+                context.config_mut().app.windows.remove(index);
+                if let Ok(mut slot) = PORTABLE_MAIN_WINDOW.lock() {
+                    *slot = Some(window_config);
+                }
+            }
         }
         context
     };
@@ -924,15 +938,24 @@ pub fn run() {
         login_session: std::sync::Mutex::new(None),
     };
 
+    // 便携版日志写在程序目录 logs\，其他形态继续用系统日志目录。
+    let log_target = match portable::log_dir() {
+        Some(dir) => tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Folder {
+            path: dir,
+            file_name: Some("coolapk-diagnostics".to_string()),
+        }),
+        None => tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir {
+            file_name: Some("coolapk-diagnostics".to_string()),
+        }),
+    };
+
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_log::Builder::new()
             .format(|out, message, record| {
                 out.finish(format_args!("[{}][{}][{}] {}", chrono::Utc::now().to_rfc3339(), record.level(), record.target(), message))
             })
             .clear_targets()
-            .target(tauri_plugin_log::Target::new(
-                tauri_plugin_log::TargetKind::LogDir { file_name: Some("coolapk-diagnostics".to_string()) },
-            ))
+            .target(log_target)
             .target(tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stdout))
             .level(log::LevelFilter::Debug)
             .filter(|metadata| {
@@ -1033,13 +1056,32 @@ pub fn run() {
         })
         .manage(state)
         .setup(|app| {
+            // 便携模式：主窗口已从配置中取出，这里显式指定 WebView2 数据目录后创建，
+            // 保证 localStorage / Cookie 落在程序目录内。必须在其他逻辑取窗口之前完成。
+            #[cfg(desktop)]
+            if let Some(window_config) = PORTABLE_MAIN_WINDOW
+                .lock()
+                .ok()
+                .and_then(|mut slot| slot.take())
+            {
+                let mut window = tauri::WebviewWindowBuilder::from_config(app.handle(), &window_config)?;
+                if let Some(dir) = portable::webview_dir() {
+                    if let Err(error) = std::fs::create_dir_all(&dir) {
+                        log::warn!("创建 WebView2 数据目录失败 {}: {error}", dir.display());
+                    }
+                    window = window.data_directory(dir);
+                }
+                window.build()?;
+            }
+
             diagnostics::begin_session(app.handle());
             #[cfg(target_os = "linux")]
             system_theme::monitor(app.handle().clone());
             #[cfg(any(target_os = "windows", target_os = "linux"))]
-            {
+            if !portable::enabled() {
                 use tauri_plugin_deep_link::DeepLinkExt;
                 // 启动时同步当前程序的协议注册，确保正式程序和本地桌面版本都能被冷启动唤起。
+                // 便携版不写注册表，避免污染临时插着的电脑。
                 app.deep_link().register_all()?;
             }
 
@@ -1130,7 +1172,7 @@ pub fn run() {
             }
 
             // 将登录凭据持久化到应用数据目录，重启后自动恢复登录态
-            if let Ok(dir) = app.path().app_data_dir() {
+            if let Ok(dir) = portable::data_dir_for(app.app_handle()) {
                 let _ = std::fs::create_dir_all(&dir);
                 let state = app.state::<AppState>();
                 state

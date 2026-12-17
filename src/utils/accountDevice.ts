@@ -11,11 +11,13 @@ export interface AccountDeviceProfile {
   dateline: number;
 }
 
-// 型号来自随包 AppleDB 表；系统为兼容模板，Build 不伪装成真实设备构建号。
+// 兜底机型必须是安卓 Dalvik UA：酷安接口会直接对 iPhone/Safari 形态的 UA 返回 403 空响应，
+// 这里改用通用安卓机型模板，并保留 CoolapkDesktopFallback 标记以免被当成用户真实机型。
 export const fallbackAccountDevice: AccountDeviceProfile = {
-  manufacturer: 'Apple', brand: 'Apple', model: 'iPhone19,7', build: 'compatibility',
-  userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) (#Build; Apple; iPhone19,7; compatibility; 27.0) +CoolMarket/16.2.0-2604201-universal CoolapkDesktopFallback',
-  label: 'iPhone 18 Pro Max', source: 'fallback', dateline: 0,
+  manufacturer: 'samsung', brand: 'samsung', model: 'SM-S948B', build: 'TP1A.220905.001',
+  userAgent: 'Dalvik/2.1.0 (Linux; U; Android 16; SM-S948B Build/TP1A.220905.001) (#Build; samsung; SM-S948B; TP1A.220905.001; 16) +CoolMarket/16.2.0-2604201-universal CoolapkDesktopFallback',
+  sdkInt: '36',
+  label: 'Android 兼容机型', source: 'fallback', dateline: 0,
 };
 
 const androidSdks: Record<string, string> = { '10': '29', '11': '30', '12': '31', '12.1': '32', '13': '33', '14': '34', '15': '35', '16': '36', '17': '37' };

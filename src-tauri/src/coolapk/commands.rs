@@ -3065,7 +3065,11 @@ pub async fn open_url(app: tauri::AppHandle, url: String, mode: Option<String>) 
     let initial_url = if equipment_page { reqwest::Url::parse("about:blank").unwrap() } else { parsed.clone() };
     let navigation_app = app.clone();
     let editor_label = label.clone();
-    let browser = tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::External(initial_url))
+    let browser = crate::portable::apply_window_data_dir(tauri::WebviewWindowBuilder::new(
+        &app,
+        &label,
+        tauri::WebviewUrl::External(initial_url),
+    ))
         .initialization_script(r#"
             if (location.href === 'about:blank') {
                 const showLoading = () => {
@@ -3860,11 +3864,11 @@ pub async fn open_login_webview(app: tauri::AppHandle) -> Result<(), String> {
     #[cfg(target_os = "ios")]
     let navigation_app = app.clone();
     login_checkpoint(LoginStage::WindowBuildStarted);
-    let login_window = tauri::WebviewWindowBuilder::new(
+    let login_window = crate::portable::apply_window_data_dir(tauri::WebviewWindowBuilder::new(
         &app,
         "login_window",
         tauri::WebviewUrl::External(login_url),
-    )
+    ))
     .title("酷安官方授权登录")
     .inner_size(440.0, 620.0)
     .on_navigation(move |url| {
@@ -4330,11 +4334,14 @@ const IMAGE_CACHE_MAGIC: &str = "COOLAPK_IMAGE_CACHE_V1";
 fn image_cache_root(app: &tauri::AppHandle, custom_dir: Option<&str>) -> Result<PathBuf, String> {
     #[cfg(target_os = "android")]
     let custom_dir = { let _ = custom_dir; None::<&str> };
-    let base = custom_dir
+    // 便携版缓存写在程序目录 cache\ 下，整体拷走时缓存也跟着走。
+    let base = match custom_dir
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .map(|value| validate_custom_dir(value, "自定义缓存目录"))
-        .unwrap_or_else(|| app.path().app_cache_dir().map_err(|e| e.to_string()))?;
+    {
+        Some(value) => validate_custom_dir(value, "自定义缓存目录")?,
+        None => crate::portable::cache_dir_for(app)?,
+    };
     Ok(base.join(IMAGE_CACHE_CONTAINER).join("images"))
 }
 

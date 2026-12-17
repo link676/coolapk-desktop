@@ -16,11 +16,11 @@ function setup() {
 describe('账号设备信息自动同步', () => {
   afterEach(() => stop?.());
 
-  it('无历史记录使用 iPhone 18 Pro Max，启用手动设置后取消自动覆盖', async () => {
+  it('无历史记录使用安卓兼容兜底机型，启用手动设置后取消自动覆盖', async () => {
     const { auth, settings, api } = setup();
     stop = setupAccountDeviceSync(auth, settings, api);
     await flushPromises();
-    expect(settings.profile?.model).toBe('iPhone19,7');
+    expect(settings.profile?.model).toBe('SM-S948B');
     settings.settings.deviceFingerprint.customFingerprint = true;
     await flushPromises();
     expect(settings.profile).toBeNull();
@@ -43,7 +43,7 @@ describe('账号设备信息自动同步', () => {
     expect(settings.profile).toMatchObject({ source: 'history', model: '2210132C' });
     auth.isLoggedIn = false;
     await flushPromises();
-    expect(settings.profile).toMatchObject({ source: 'fallback', model: 'iPhone19,7' });
+    expect(settings.profile).toMatchObject({ source: 'fallback', model: 'SM-S948B' });
   });
 
   it('切换账号后旧请求迟到也不能覆盖新账号的兜底结果', async () => {
