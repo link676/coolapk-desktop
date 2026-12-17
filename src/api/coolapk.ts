@@ -1887,4 +1887,19 @@ export class CoolapkTauriAPI {
   static async bindFeedToGoodsList(feedId: string, goodsListId: string) {
     return await invokeNative('bind_feed_to_goods_list', { feedId, goodsListId }, { retry: false });
   }
+
+  /** 在新窗口打开指定 hash 路由；返回新窗口 label。 */
+  static async openTabWindow(route: string, title: string) {
+    return await invoke<string>('open_tab_window', { route, title });
+  }
+
+  /** 聚焦已存在的标签窗口；返回是否找到该窗口。 */
+  static async focusTabWindow(label: string) {
+    return await invoke<boolean>('focus_tab_window', { label });
+  }
+
+  /** 将本地图片文件设为桌面壁纸。 */
+  static async setWallpaper(path: string) {
+    return await invoke<void>('set_wallpaper', { path });
+  }
 }

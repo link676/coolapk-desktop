@@ -1,0 +1,26 @@
+{
+  "identifier": "tab-windows-default",
+  "description": "多开标签窗口：与主窗口一致的能力，支持完整应用功能与 Store 持久化",
+  "windows": ["tab-*"],
+  "platforms": ["windows", "linux", "macOS"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-close",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-always-on-top",
+    "core:window:allow-set-icon",
+    "core:window:allow-set-theme",
+    "core:window:allow-set-title",
+    "core:app:allow-set-app-theme",
+    "core:tray:allow-set-icon",
+    "autostart:default",
+    "dialog:default",
+    "log:default",
+    "fs:allow-write-text-file",
+    "notification:default",
+    "store:default",
+    "deep-link:default"
+  ]
+}

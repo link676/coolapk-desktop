@@ -324,6 +324,9 @@
 
 <script setup lang="ts">
 import { htmlToPlainText } from '../../utils/htmlText';
+import { listen } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { isDesktopBackgroundNotificationsSupported } from '../../utils/desktopBackgroundNotifications';
 import { computed, ref, onMounted, onUnmounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAppStore } from '../../stores/app';
@@ -906,17 +909,32 @@ function handleVisibilityChange() {
   clearNotificationPollTimer();
 }
 
+let unlistenDesktopBackgroundPoll: (() => void) | null = null;
+
+/** 由 Rust 后台闹钟在窗口不可见时唤醒，直接执行一次轮询（不受 visibility 门槛限制）。 */
+function handleDesktopBackgroundPoll() {
+  if (!notificationPollingActive) return;
+  // 多窗口下只由主窗口执行后台轮询，避免多个窗口重复弹出系统通知。
+  if (getCurrentWindow().label !== 'main') return;
+  void fetchNotificationCount();
+}
+
 onMounted(() => {
   notificationPollingActive = true;
   startPolling();
   void pollNotificationCountNow();
   window.addEventListener('focus', handleWindowFocus);
   document.addEventListener('visibilitychange', handleVisibilityChange);
+  if (isDesktopBackgroundNotificationsSupported()) {
+    void listen('desktop-background-poll', handleDesktopBackgroundPoll)
+      .then(unlisten => { unlistenDesktopBackgroundPoll = unlisten; });
+  }
 });
 
 onUnmounted(() => {
   notificationPollingActive = false;
   clearNotificationPollTimer();
+  unlistenDesktopBackgroundPoll?.();
   if (notificationPopoverHideTimer) clearTimeout(notificationPopoverHideTimer);
   if (messagePopoverHideTimer) clearTimeout(messagePopoverHideTimer);
   window.removeEventListener('focus', handleWindowFocus);

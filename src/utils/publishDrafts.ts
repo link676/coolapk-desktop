@@ -23,7 +23,14 @@ interface StoredImage { preview: string; url?: string; file?: StoredFile; liveVi
 type StoredArticleBlock = Exclude<PublishArticleBlock, { type: 'image' }> | { id: string; type: 'image'; image: StoredImage };
 interface StoredArticleState { title: string; cover: StoredImage | null; blocks: StoredArticleBlock[] }
 type StoredDraftState = Omit<PublishDraftState, 'images' | 'video' | 'article'> & { images: StoredImage[]; article?: StoredArticleState; video?: Omit<PublishVideo, 'file' | 'cover' | 'preview'> & { file: StoredFile; cover: StoredFile } };
-export interface FullPublishDraft { id: string; title: string; updatedAt: number; state: StoredDraftState }
+export interface FullPublishDraft {
+  id: string;
+  title: string;
+  updatedAt: number;
+  /** 定时发布时间戳（毫秒）；未设置表示普通草稿。 */
+  scheduledAt?: number;
+  state: StoredDraftState;
+}
 type FullDraftMap = Record<string, FullPublishDraft[]>;
 const serializedFiles = new WeakMap<File, Promise<StoredFile>>();
 const draftWrites = new Map<string, Promise<void>>();
@@ -74,13 +81,43 @@ async function writeFullPublishDraft(uid: string, id: string, state: PublishDraf
   const storedState: StoredDraftState = { ...state, article, images, video };
   const articleImageCount = (article?.cover ? 1 : 0) + (article?.blocks.filter((block) => block.type === 'image').length || 0);
   const draftTitle = state.mode === 'article' ? state.article?.title.trim() : state.text.trim();
-  const draft: FullPublishDraft = { id, title: draftTitle?.slice(0, 40) || state.target?.title || state.attachmentTitle || (video ? '视频草稿' : images.length || articleImageCount ? '图片草稿' : '新草稿'), updatedAt: Date.now(), state: storedState };
+  // 自动保存草稿时保留已有的定时设置，避免编辑正文后丢失定时任务。
+  const existing = await readTauriStoreValue<FullDraftMap>('publish_drafts.json', 'fullDrafts');
+  const scheduledAt = existing?.[uid]?.find((item) => item.id === id)?.scheduledAt;
+  const draft: FullPublishDraft = { id, title: draftTitle?.slice(0, 40) || state.target?.title || state.attachmentTitle || (video ? '视频草稿' : images.length || articleImageCount ? '图片草稿' : '新草稿'), updatedAt: Date.now(), ...(scheduledAt ? { scheduledAt } : {}), state: storedState };
   await updateTauriStoreValue<FullDraftMap>('publish_drafts.json', 'fullDrafts', {}, (map) => ({ ...map, [uid]: [draft, ...(map[uid] || []).filter((item) => item.id !== id)] }));
 }
 
 export async function deleteFullPublishDraft(uid: string, id: string): Promise<void> {
   await draftWrites.get(`${uid}:${id}`)?.catch(() => undefined);
   await updateTauriStoreValue<FullDraftMap>('publish_drafts.json', 'fullDrafts', {}, (map) => ({ ...map, [uid]: (map[uid] || []).filter((item) => item.id !== id) }));
+}
+
+/** 设置或取消草稿的定时发布时间；scheduledAt 为 null 表示取消定时。 */
+export async function setDraftSchedule(uid: string, id: string, scheduledAt: number | null): Promise<void> {
+  await updateTauriStoreValue<FullDraftMap>('publish_drafts.json', 'fullDrafts', {}, (map) => ({
+    ...map,
+    [uid]: (map[uid] || []).map((draft) => {
+      if (draft.id !== id) return draft;
+      const next = { ...draft };
+      if (scheduledAt === null || !Number.isFinite(scheduledAt) || scheduledAt <= 0) delete next.scheduledAt;
+      else next.scheduledAt = scheduledAt;
+      return next;
+    }),
+  }));
+}
+
+/** 列出当前账号所有已到期的定时草稿（含应用关闭期间到期的），按时间从早到晚。 */
+export async function listDueScheduledDrafts(uid: string, now = Date.now()): Promise<FullPublishDraft[]> {
+  const map = await readTauriStoreValue<FullDraftMap>('publish_drafts.json', 'fullDrafts');
+  const due = (map?.[uid] || []).filter((draft) => draft.scheduledAt && draft.scheduledAt <= now && draft.state?.text !== undefined);
+  return due.sort((a, b) => (a.scheduledAt || 0) - (b.scheduledAt || 0));
+}
+
+/** 列出当前账号所有已设置定时的草稿（含未到期），按时间从早到晚。 */
+export async function listScheduledDrafts(uid: string): Promise<FullPublishDraft[]> {
+  const map = await readTauriStoreValue<FullDraftMap>('publish_drafts.json', 'fullDrafts');
+  return (map?.[uid] || []).filter((draft) => Boolean(draft.scheduledAt)).sort((a, b) => (a.scheduledAt || 0) - (b.scheduledAt || 0));
 }
 
 export function restoreFullPublishDraft(draft: FullPublishDraft): PublishDraftState {

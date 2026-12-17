@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearPublishDraft, loadPublishDraft, savePublishDraft } from '../publishDrafts';
-import { saveFullPublishDraft, listFullPublishDrafts, restoreFullPublishDraft, deleteFullPublishDraft, type PublishDraftState } from '../publishDrafts';
+import { saveFullPublishDraft, listFullPublishDrafts, restoreFullPublishDraft, deleteFullPublishDraft, setDraftSchedule, listDueScheduledDrafts, listScheduledDrafts, type PublishDraftState } from '../publishDrafts';
 
 describe('publishDrafts', () => {
   beforeEach(async () => {
@@ -45,6 +45,23 @@ describe('多篇完整草稿', () => {
     expect(restored.images[0].file?.size).toBe(image.size);
     expect(restored.images[0].liveVideo?.size).toBe(video.size);
     expect(restored.images[0].liveEnabled).toBe(true);
+  });
+  it('设置定时后自动保存保留定时，到期/取消分别正确', async () => {
+    await saveFullPublishDraft('sched-1', 's1', state);
+    const now = Date.now();
+    await setDraftSchedule('sched-1', 's1', now - 1000);
+    // 编辑正文触发的自动保存不应丢失定时
+    await saveFullPublishDraft('sched-1', 's1', { ...state, text: '改过的正文' });
+    expect(listScheduledDrafts('sched-1')).toBeInstanceOf(Promise);
+    const scheduled = await listScheduledDrafts('sched-1');
+    expect(scheduled).toHaveLength(1);
+    expect(scheduled[0].scheduledAt).toBe(now - 1000);
+    expect(scheduled[0].state.text).toBe('改过的正文');
+    const due = await listDueScheduledDrafts('sched-1', now);
+    expect(due.map((draft) => draft.id)).toEqual(['s1']);
+    expect(await listDueScheduledDrafts('sched-1', now - 5000)).toEqual([]);
+    await setDraftSchedule('sched-1', 's1', null);
+    expect(await listScheduledDrafts('sched-1')).toEqual([]);
   });
   it('迁移旧版文字草稿并在删除后不复活', async () => {
     await savePublishDraft('legacy-1', '旧版正文');

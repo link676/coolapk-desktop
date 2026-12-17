@@ -195,6 +195,7 @@ import { handleAnchorClick } from './utils/anchorClick';
 import { desktopNotify } from './utils/desktopNotify';
 import { showToast } from './utils/toast';
 import { setupAndroidBackgroundNotifications } from './utils/androidBackgroundNotifications';
+import { setupDesktopBackgroundNotifications } from './utils/desktopBackgroundNotifications';
 import { useNotificationStore } from './stores/notifications';
 import { registerGlobalHotkeys } from './utils/hotkeys';
 import { CoolapkTauriAPI } from './api/coolapk';
@@ -599,11 +600,13 @@ const handleCheckForUpdate = () => void checkForUpdate(true);
 let unregisterAndroidBackground: (() => void) | null = null;
 let unregisterAndroidCounts: (() => void) | null = null;
 let unregisterAndroidError: (() => void) | null = null;
+let unregisterDesktopBackground: (() => void) | null = null;
 
 onMounted(() => {
   void downloadStore.initialize();
   authStore.initAuth();
   unregisterAndroidBackground = setupAndroidBackgroundNotifications(() => settingsStore.settings, () => String(authStore.user?.uid || ''));
+  unregisterDesktopBackground = setupDesktopBackgroundNotifications(() => settingsStore.settings, () => String(authStore.user?.uid || ''));
   if (/android/i.test(navigator.userAgent)) {
     void listen('android-background-notification-count', event => {
       useNotificationStore().applyServerResponse(event.payload);
@@ -658,6 +661,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   unregisterAndroidBackground?.();
+  unregisterDesktopBackground?.();
   unregisterAndroidCounts?.();
   unregisterAndroidError?.();
   window.removeEventListener('check-for-update', handleCheckForUpdate);

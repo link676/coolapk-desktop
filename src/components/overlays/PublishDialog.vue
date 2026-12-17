@@ -30,6 +30,9 @@
       <button v-if="!isEditMode" type="button" class="header-drafts" :disabled="submitting || savingDraft" @click="showDrafts = true">
         <i class="far fa-file-alt"></i> 草稿（{{ draftList.length }}）
       </button>
+      <button v-if="!isEditMode" type="button" class="header-drafts" :disabled="submitting || savingDraft" @click="openSchedulePicker">
+        <i class="far fa-clock"></i> {{ draftScheduleAt ? '取消定时' : '定时发布' }}
+      </button>
       <button v-if="publishMode === 'feed'" type="button" class="mobile-preview" @click="previewMode = !previewMode">{{ previewMode ? '编辑' : '预览' }}</button>
       <AppButton class="mobile-publish" variant="primary" :disabled="editLoading || !!editLoadError || processingMedia || !canPublish || submitting" :loading="submitting" @click="handlePublish">{{ isEditMode ? '保存' : '发布' }}</AppButton>
     </template>
@@ -41,8 +44,23 @@
       <fieldset :disabled="submitting" class="publish-fields">
       <div class="publish-fields-layout">
       <PublishOptionSheet :is-open="showDrafts && !isEditMode" title="草稿箱" @close="showDrafts = false">
-        <div class="draft-list"><div v-for="draft in draftList" :key="draft.id" class="draft-card"><button type="button" class="draft-open" @click="switchDraft(draft)"><span class="draft-title">{{ draft.title }}</span><span class="draft-meta">{{ draft.state.mode === 'article' ? '图文' : '动态' }} · {{ draftImageCount(draft) }} 张图片 · {{ draft.state.target?.title || '未选择板块' }}</span></button><button type="button" class="draft-delete" :disabled="savingDraft" :aria-label="`删除草稿${draft.title}`" @click="removeDraft(draft.id)"><i class="far fa-trash-alt"></i></button></div><p v-if="!draftList.length" class="publish-picker-state">暂无草稿</p></div>
+        <div class="draft-list"><div v-for="draft in draftList" :key="draft.id" class="draft-card"><button type="button" class="draft-open" @click="switchDraft(draft)"><span class="draft-title">{{ draft.title }}</span><span class="draft-meta">{{ draft.state.mode === 'article' ? '图文' : '动态' }} · {{ draftImageCount(draft) }} 张图片 · {{ draft.state.target?.title || '未选择板块' }}</span><span v-if="draft.scheduledAt" class="draft-schedule-tag"><i class="far fa-clock"></i> {{ formatScheduleTime(draft.scheduledAt) }} 定时</span></button><button type="button" class="draft-delete" :disabled="savingDraft" :aria-label="`删除草稿${draft.title}`" @click="removeDraft(draft.id)"><i class="far fa-trash-alt"></i></button></div><p v-if="!draftList.length" class="publish-picker-state">暂无草稿</p></div>
         <template #footer><button type="button" class="publish-confirm" :disabled="savingDraft" @click="newDraft">新建草稿</button></template>
+      </PublishOptionSheet>
+      <PublishOptionSheet :is-open="showSchedulePicker && !isEditMode" title="定时发布" @close="showSchedulePicker = false">
+        <div class="schedule-picker-body">
+          <p class="schedule-picker-hint">内容将先保存为草稿，到达设定时间后自动发布。应用关闭期间不会发布，下次启动后会自动补发已到期的草稿。验证码或风控拦截时可能需要你手动完成。</p>
+          <label class="schedule-field">
+            <span>发布时间</span>
+            <input v-model="scheduleInput" type="datetime-local" class="schedule-input" />
+          </label>
+          <div v-if="draftScheduleAt" class="schedule-current"><i class="far fa-clock"></i> 当前定时：{{ formatScheduleTime(draftScheduleAt) }}</div>
+          <p v-if="scheduleError" class="schedule-error">{{ scheduleError }}</p>
+        </div>
+        <template #footer>
+          <button v-if="draftScheduleAt" type="button" class="schedule-cancel-btn" @click="clearSchedule">取消定时</button>
+          <button type="button" class="publish-confirm" :disabled="!scheduleInput" @click="confirmSchedule">保存定时</button>
+        </template>
       </PublishOptionSheet>
       <div class="publish-compose-scroll custom-scrollbar">
       <!-- 关联板块与权限设置合并在顶部，方案1：发到哪里与谁能看并排一目了然 -->
@@ -203,6 +221,9 @@
 
 <script setup lang="ts">
 import { createUuid } from '../../utils/uuid';
+import { onMounted } from 'vue';
+import { ScheduledPublishScheduler } from '../../utils/scheduledPublish';
+import { setDraftSchedule } from '../../utils/publishDrafts';
 import { preparePublishVideo, type PublishVideo } from '../../utils/publishVideo';
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
 import { useAppStore } from '../../stores/app';
@@ -331,7 +352,104 @@ let draftAccount = '';
 let sessionIsEdit = false;
 let draftTimer: ReturnType<typeof setTimeout> | undefined;
 let saveRevision = 0;
-onBeforeUnmount(() => { finishImageDrag(); clearTimeout(draftTimer); ++openRevision; clearVideo(); });
+
+// ---- 定时发布 ----
+const showSchedulePicker = ref(false);
+const scheduleInput = ref('');
+const scheduleError = ref('');
+const draftScheduleAt = computed(() => draftList.value.find((draft) => draft.id === draftId.value)?.scheduledAt || 0);
+let scheduledPublish: ScheduledPublishScheduler | null = null;
+
+function formatScheduleTime(ts: number): string {
+  const date = new Date(ts);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function toDatetimeLocalValue(ts: number): string {
+  const date = new Date(ts);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+async function openSchedulePicker() {
+  if (isEditMode.value) return;
+  await persistCurrentDraft();
+  scheduleError.value = '';
+  scheduleInput.value = draftScheduleAt.value ? toDatetimeLocalValue(draftScheduleAt.value) : '';
+  showSchedulePicker.value = true;
+}
+
+async function confirmSchedule() {
+  scheduleError.value = '';
+  const ts = scheduleInput.value ? new Date(scheduleInput.value).getTime() : 0;
+  if (!Number.isFinite(ts) || ts <= Date.now()) {
+    scheduleError.value = '请选择晚于当前时间的发布时间';
+    return;
+  }
+  const uid = String(authStore.user?.uid || 'guest');
+  if (!draftId.value || uid === 'guest') { scheduleError.value = '请先登录并输入内容后再设置定时'; return; }
+  try {
+    await persistCurrentDraft();
+    await setDraftSchedule(uid, draftId.value, ts);
+    draftList.value = await listFullPublishDrafts(uid);
+    showSchedulePicker.value = false;
+    showToast(`已设定 ${formatScheduleTime(ts)} 自动发布`, 'success');
+  } catch (failure) {
+    scheduleError.value = `保存定时失败：${String(failure)}`;
+  }
+}
+
+async function clearSchedule() {
+  const uid = String(authStore.user?.uid || 'guest');
+  if (!draftId.value || uid === 'guest') return;
+  try {
+    await setDraftSchedule(uid, draftId.value, null);
+    draftList.value = await listFullPublishDrafts(uid);
+    showSchedulePicker.value = false;
+    showToast('已取消定时', 'info');
+  } catch (failure) {
+    scheduleError.value = `取消定时失败：${String(failure)}`;
+  }
+}
+
+/** 定时调度回调：把到期草稿恢复到发布界面并复用既有发布流程。 */
+async function publishDueDraft(draft: FullPublishDraft): Promise<boolean> {
+  // 用户正在编辑/发布时跳过，避免打断当前操作；下一轮再试。
+  if (submitting.value || processingMedia.value || restoringDraft || isEditMode.value) return false;
+  const uid = String(authStore.user?.uid || '');
+  if (!uid || uid === 'guest' || uid !== draftAccount && draftAccount) return false;
+  try {
+    await applyDraftState(restoreFullPublishDraft(draft), draft.id);
+    draftAccount = uid;
+    await handlePublish();
+    if (draftId.value !== '') {
+      // 未发布成功（如风控/验证码未完成）：保留为普通草稿并清除定时，避免每轮反复触发。
+      await setDraftSchedule(uid, draft.id, null);
+      draftList.value = await listFullPublishDrafts(uid);
+      showToast('定时发布未成功，已保留为草稿，可手动发布', 'warning');
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+onMounted(() => {
+  scheduledPublish = new ScheduledPublishScheduler(
+    () => String(authStore.user?.uid || ''),
+    publishDueDraft,
+  );
+  scheduledPublish.start();
+});
+
+onBeforeUnmount(() => {
+  scheduledPublish?.stop();
+  scheduledPublish = null;
+  finishImageDrag(); clearTimeout(draftTimer); ++openRevision; clearVideo();
+});
 
 async function closePublish() {
   if (submitting.value || processingMedia.value) return;
@@ -1625,7 +1743,16 @@ async function handlePublish() {
 .draft-open { flex: 1; min-width: 0; text-align: left; display: grid; gap: 8px; }
 .draft-title { color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .draft-meta { color: var(--text-tertiary); font-size: 12px; }
+.draft-schedule-tag { justify-self: start; color: var(--brand-primary); font-size: 11px; }
 .draft-delete { color: var(--text-tertiary); padding: 12px; transition: color 0.18s ease; }
+.schedule-picker-body { padding: 4px 2px; }
+.schedule-picker-hint { color: var(--text-secondary); font-size: 13px; line-height: 1.6; margin: 0 0 16px; }
+.schedule-field { display: grid; gap: 8px; color: var(--text-primary); font-size: 13px; }
+.schedule-input { width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text-primary); font-size: 14px; }
+.schedule-current { margin-top: 14px; color: var(--brand-primary); font-size: 12px; }
+.schedule-error { margin-top: 12px; color: var(--danger); font-size: 12px; }
+.schedule-cancel-btn { padding: 9px 18px; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--text-secondary); font-size: 14px; cursor: pointer; }
+.schedule-cancel-btn:hover { color: var(--danger); border-color: var(--danger); }
 .draft-delete:hover:not(:disabled) { color: var(--danger); }
 .media-thumb { width: 100%; height: auto; aspect-ratio: 1; }
 .media-item { width: 110px; }

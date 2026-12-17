@@ -59,6 +59,7 @@
     </div>
 
     <div v-if="contextMenu" class="page-tab-menu page-tab-context-menu" :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }" @click.stop>
+      <button type="button" @click="runContextAction('newWindow')"><i class="fas fa-window-restore"></i><span>在新窗口打开</span></button>
       <button v-if="contextTab?.id !== 'home'" type="button" @click="runContextAction('favorite')"><i :class="contextTab?.favorite ? 'fas fa-star' : 'far fa-star'"></i><span>{{ contextTab?.favorite ? '取消收藏此页面' : '收藏此页面' }}</span></button>
       <button v-if="contextTab?.id !== 'home'" type="button" @click="runContextAction('pin')"><i class="fas fa-thumbtack"></i><span>{{ contextTab?.pinned ? '取消固定标签页' : '固定标签页' }}</span></button>
       <div v-if="contextTab?.id !== 'home'" class="page-tab-menu-divider"></div>
@@ -74,6 +75,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { usePageTabsStore } from '../../stores/pageTabs';
 import { activateHomeTab } from '../../utils/homeTab';
+import { openInNewWindow } from '../../utils/multiWindow';
 
 const router = useRouter();
 const tabsStore = usePageTabsStore();
@@ -191,7 +193,7 @@ function toggleTabList() {
 function openContextMenu(event: MouseEvent, id: string) {
   tabListOpen.value = false;
   const menuWidth = 190;
-  const menuHeight = 220;
+  const menuHeight = 258;
   contextMenu.value = {
     id,
     x: Math.min(event.clientX, window.innerWidth - menuWidth - 8),
@@ -199,10 +201,13 @@ function openContextMenu(event: MouseEvent, id: string) {
   };
 }
 
-function runContextAction(action: 'favorite' | 'pin' | 'close' | 'others' | 'right') {
+function runContextAction(action: 'newWindow' | 'favorite' | 'pin' | 'close' | 'others' | 'right') {
   const id = contextMenu.value?.id;
   if (!id) return;
-  if (action === 'favorite') tabsStore.toggleFavorite(id);
+  if (action === 'newWindow') {
+    const tab = tabsStore.tabs.find((item) => item.id === id);
+    if (tab) void openInNewWindow(tab.route, visibleTitle(tab));
+  } else if (action === 'favorite') tabsStore.toggleFavorite(id);
   else if (action === 'pin') tabsStore.togglePin(id);
   else if (action === 'close') navigate(tabsStore.close(id));
   else if (action === 'others') navigate(tabsStore.closeOthers(id));

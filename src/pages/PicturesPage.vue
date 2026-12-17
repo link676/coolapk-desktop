@@ -34,14 +34,43 @@
 
       <!-- 瀑布流展示 -->
       <template v-else>
+        <div class="pictures-toolbar">
+          <button type="button" class="pictures-tool" :class="{ 'is-active': selectionMode }" @click="toggleSelectionMode">
+            <i :class="selectionMode ? 'fas fa-check-square' : 'far fa-square'"></i>
+            {{ selectionMode ? '完成' : '选择' }}
+          </button>
+          <template v-if="selectionMode">
+            <button type="button" class="pictures-tool" @click="toggleSelectAll">
+              <i class="fas fa-list-check"></i> {{ allSelected ? '取消全选' : '全选' }}
+            </button>
+            <span class="pictures-selected-count">已选 {{ selectedUrls.size }} 张</span>
+            <button type="button" class="pictures-tool pictures-tool-primary" :disabled="!selectedUrls.size || pictureBusy" @click="downloadSelected">
+              <i class="fas fa-download"></i> 批量下载
+            </button>
+            <button type="button" class="pictures-tool" :disabled="selectedUrls.size !== 1 || pictureBusy" @click="setSelectedWallpaper">
+              <i class="fas fa-image"></i> 设为壁纸
+            </button>
+          </template>
+        </div>
+        <div v-if="pictureProgress" class="pictures-progress">
+          <i class="fas fa-spinner fa-spin"></i>
+          正在下载 {{ pictureProgress.done }}/{{ pictureProgress.total }}{{ pictureProgress.failed ? ` · 失败 ${pictureProgress.failed}` : '' }}
+        </div>
         <div class="masonry-grid">
-          <div v-for="(item, idx) in pictures" :key="pictureIdOf(item) || idx" class="picture-card">
+          <div
+            v-for="(item, idx) in pictures"
+            :key="pictureIdOf(item) || idx"
+            class="picture-card"
+            :class="{ 'is-selectable': selectionMode, 'is-selected': selectionMode && isCardSelected(item) }"
+            @click="selectionMode && toggleCardSelection(item)"
+          >
             <div v-if="displayedPicsOf(item).length > 0" class="pic-thumbs" :class="picListOf(item).length === 1 ? 'single' : 'multi'">
               <div
                 v-for="(pic, picIdx) in displayedPicsOf(item)"
                 :key="picIdx"
                 class="pic-thumb"
-                @click.stop="openViewer(item, picIdx)"
+                :class="{ 'is-picked': selectedUrls.has(pic) }"
+                @click.stop="selectionMode ? toggleImageSelection(pic) : openViewer(item, picIdx)"
               >
                 <AppImage
                   :src="pic"
@@ -49,7 +78,8 @@
                   fit="cover"
                   image-class="thumb-img"
                 />
-                <span v-if="picIdx === 0 && picListOf(item).length > 1" class="pic-count-badge">
+                <span v-if="selectionMode" class="pic-check"><i :class="selectedUrls.has(pic) ? 'fas fa-check' : ''"></i></span>
+                <span v-else-if="picIdx === 0 && picListOf(item).length > 1" class="pic-count-badge">
                   {{ picListOf(item).length }}图
                 </span>
               </div>
@@ -86,8 +116,92 @@ import LoadingState from '../components/common/LoadingState.vue';
 import EmptyState from '../components/common/EmptyState.vue';
 import ErrorState from '../components/common/ErrorState.vue';
 import { coolapkHtmlToPlainText } from '../utils/sanitizeHtml';
+import { computed } from 'vue';
+import {
+  batchDownloadPictures,
+  downloadAndSetWallpaper,
+  type BatchDownloadProgress,
+} from '../utils/pictureActions';
+import { showToast } from '../utils/toast';
 
 const appStore = useAppStore();
+
+// ---- 选择 / 批量下载 / 设为壁纸 ----
+const selectionMode = ref(false);
+const selectedUrls = ref<Set<string>>(new Set());
+const pictureBusy = ref(false);
+const pictureProgress = ref<BatchDownloadProgress | null>(null);
+
+const allSelected = computed(() =>
+  selectionMode.value && allSelectableUrls().length > 0 && allSelectableUrls().every((url) => selectedUrls.value.has(url)),
+);
+function allSelectableUrls(): string[] {
+  return [...new Set(pictures.value.flatMap((item) => picListOf(item)))];
+}
+
+function toggleSelectAll() {
+  if (allSelected.value) selectedUrls.value = new Set();
+  else selectedUrls.value = new Set(allSelectableUrls());
+}
+
+function isCardSelected(item: any): boolean {
+  const urls = picListOf(item);
+  return urls.length > 0 && urls.every((url) => selectedUrls.value.has(url));
+}
+
+function toggleCardSelection(item: any) {
+  const urls = picListOf(item);
+  if (!urls.length) return;
+  const next = new Set(selectedUrls.value);
+  const allPicked = urls.every((url) => next.has(url));
+  for (const url of urls) {
+    if (allPicked) next.delete(url);
+    else next.add(url);
+  }
+  selectedUrls.value = next;
+}
+
+function toggleImageSelection(url: string) {
+  const next = new Set(selectedUrls.value);
+  if (next.has(url)) next.delete(url);
+  else next.add(url);
+  selectedUrls.value = next;
+}
+
+function toggleSelectionMode() {
+  selectionMode.value = !selectionMode.value;
+  if (!selectionMode.value) selectedUrls.value = new Set();
+}
+
+async function downloadSelected() {
+  if (pictureBusy.value || selectedUrls.value.size === 0) return;
+  pictureBusy.value = true;
+  pictureProgress.value = null;
+  try {
+    const result = await batchDownloadPictures([...selectedUrls.value], (progress) => {
+      pictureProgress.value = progress;
+    });
+    if (result.failed.length === 0) {
+      showToast(`已下载 ${result.succeeded.length} 张到「${result.directory}」`, 'success');
+    } else {
+      showToast(`下载完成：成功 ${result.succeeded.length}，失败 ${result.failed.length}`, 'warning');
+    }
+  } finally {
+    pictureProgress.value = null;
+    pictureBusy.value = false;
+  }
+}
+
+async function setSelectedWallpaper() {
+  const url = [...selectedUrls.value][0];
+  if (!url || pictureBusy.value) return;
+  pictureBusy.value = true;
+  try {
+    await downloadAndSetWallpaper(url);
+  } finally {
+    pictureBusy.value = false;
+  }
+}
 
 const pictureTags = ['全部', '手机', '摄影', '动漫', '风景', '美食'];
 const activeTag = ref('全部');
@@ -296,6 +410,69 @@ onMounted(() => {
 .empty-wrapper {
   padding: var(--space-10) 0;
 }
+
+.pictures-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.pictures-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 1px solid var(--border-light);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.pictures-tool:hover:not(:disabled) { color: var(--text-primary); border-color: var(--brand-primary); }
+.pictures-tool.is-active { color: var(--brand-primary); border-color: var(--brand-primary); }
+.pictures-tool-primary { background: var(--brand-primary); color: #fff; border-color: var(--brand-primary); }
+.pictures-tool-primary:hover:not(:disabled) { color: #fff; opacity: 0.9; }
+.pictures-tool:disabled { opacity: 0.45; cursor: not-allowed; }
+.pictures-selected-count { color: var(--text-tertiary); font-size: 12px; }
+
+.pictures-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border-radius: 8px;
+  background: var(--surface-hover);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.picture-card.is-selectable { cursor: pointer; }
+.picture-card.is-selected { outline: 2px solid var(--brand-primary); outline-offset: 2px; }
+.pic-thumb.is-picked { outline: 2px solid var(--brand-primary); outline-offset: -2px; }
+
+.pic-check {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid #fff;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.35);
+  color: #fff;
+  font-size: 11px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+
+.pic-thumb.is-picked .pic-check { background: var(--brand-primary); border-color: var(--brand-primary); }
 
 .masonry-grid {
   column-count: 3;
