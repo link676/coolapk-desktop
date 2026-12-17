@@ -130,6 +130,8 @@ const searchAreaRef = ref<HTMLElement | null>(null);
 let suggestTimer: ReturnType<typeof setTimeout> | null = null;
 let searchSequence = 0;
 let configLoaded = false;
+// #103: 记录组件已应用的查询参数签名，用于区分「切走再切回的视图恢复」和「用户主动发起的新搜索」。
+let appliedQuerySignature = '';
 
 const scopedTopicTag = computed(() => {
   return readQueryString(route.query.pageType) === 'tag' ? readQueryString(route.query.pageParam) : '';
@@ -449,6 +451,14 @@ watch(() => [
   readQueryString(route.query.feedType),
   readQueryString(route.query.sort),
 ], ([nextQuery, nextTab, , , nextFeedType, nextSort]) => {
+  // #103 修复：切到其它标签页（如点进用户主页）时当前路由已离开 /search，
+  // 组件被 keep-alive 缓存而 watch 仍在监听；此时 query 会被清空，切回时又恢复。
+  // 这不是用户发起的新搜索，跳过重置与重新请求，保留已加载结果和滚动位置。
+  if (route.path !== '/search') return;
+  const signature = JSON.stringify([nextQuery, nextTab, readQueryString(route.query.pageType), readQueryString(route.query.pageParam), nextFeedType, nextSort]);
+  if (signature === appliedQuerySignature) return;
+  appliedQuerySignature = signature;
+
   const normalizedQuery = nextQuery;
   queryStr.value = normalizedQuery;
   searchQuery.value = normalizedQuery;

@@ -287,3 +287,56 @@ describe('话题内搜索', () => {
     expect(mocks.searchByType.mock.calls.at(-1)?.[0]).toMatchObject({ searchType: 'ask', feedType: 'answer' });
   });
 });
+
+describe('搜索页签切换保持状态（#103）', () => {
+  it('切到其它页面再切回搜索页时，不重复请求、不重置已有结果', async () => {
+    localStorage.clear();
+    mocks.getTabConfig.mockReset().mockResolvedValue({ data: [] });
+    mocks.getHotSearches.mockReset().mockResolvedValue({ code: 200, data: [] });
+    mocks.searchByType.mockReset().mockResolvedValue({
+      code: 200,
+      data: [{ entityType: 'feed', id: 'keep-me', message: '缓存结果' }],
+    });
+
+    const Dummy = { template: '<div>user</div>' };
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/search', component: SearchPage },
+        { path: '/user/:uid', component: Dummy },
+      ],
+    });
+    await router.push({ path: '/search', query: { q: '缓存测试', tab: 'all' } });
+    await router.isReady();
+
+    const wrapper = mount(SearchPage, {
+      global: {
+        plugins: [createPinia(), router],
+        stubs: { SearchResultItem: true, SearchHotListCard: true, LoadingState: true, EmptyState: true },
+      },
+    });
+
+    try {
+      await flushPromises();
+      // 初次搜索完成后，记录请求次数
+      const before = mocks.searchByType.mock.calls.length;
+      expect(before).toBeGreaterThan(0);
+      // 结果已渲染为列表（stub 的 SearchResultItem 仍会生成对应节点）
+      expect(wrapper.findAll('.search-result-list > *').length).toBeGreaterThan(0);
+
+      // 模拟点进用户主页：路由离开 /search，query 被清空
+      await router.push({ path: '/user/123' });
+      await flushPromises();
+      // 再切回搜索标签：query 恢复成离开前的样子
+      await router.push({ path: '/search', query: { q: '缓存测试', tab: 'all' } });
+      await flushPromises();
+
+      // 视图恢复不应触发新的搜索请求，已缓存的结果列表仍在
+      expect(mocks.searchByType).toHaveBeenCalledTimes(before);
+      expect(wrapper.findAll('.search-result-list > *').length).toBeGreaterThan(0);
+    } finally {
+      wrapper.unmount();
+      localStorage.clear();
+    }
+  });
+});
